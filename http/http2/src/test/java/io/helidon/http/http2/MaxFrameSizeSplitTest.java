@@ -291,6 +291,67 @@ class MaxFrameSizeSplitTest {
         assertThat("Unexpected size of the last frame", bytes.length, is(args.sizeOfLastFrame()));
     }
 
+    @Test
+    void splitForWriteSharesReadOnlyBacking() {
+        byte[] bytes = {1, 2, 3, 4, 5, 6, 7, 8};
+        Http2FrameData frame = frame(BufferData.createReadOnly(bytes, 0, bytes.length));
+
+        Http2FrameData[] parts = frame.splitForWrite(4);
+
+        assertThat(parts.length, is(2));
+        // Mutating the source proves the returned frames share its backing storage.
+        bytes[0] = 9;
+        assertThat(toBytes(parts[0]), is(new byte[] {9, 2, 3, 4}));
+        assertThat(toBytes(parts[1]), is(new byte[] {5, 6, 7, 8}));
+    }
+
+    @Test
+    void splitForWriteCopiesMutableBacking() {
+        byte[] bytes = {1, 2, 3, 4, 5, 6, 7, 8};
+        Http2FrameData frame = frame(BufferData.create(bytes));
+
+        Http2FrameData[] parts = frame.splitForWrite(4);
+
+        // Mutable sources must be copied; changing the source must not affect the frames.
+        bytes[0] = 9;
+        assertThat(toBytes(parts[0]), is(new byte[] {1, 2, 3, 4}));
+        assertThat(toBytes(parts[1]), is(new byte[] {5, 6, 7, 8}));
+    }
+
+    @Test
+    void publicSplitStillCopiesReadOnlyBacking() {
+        byte[] bytes = {1, 2, 3, 4, 5, 6, 7, 8};
+        Http2FrameData frame = frame(BufferData.createReadOnly(bytes, 0, bytes.length));
+
+        Http2FrameData[] parts = frame.split(4);
+
+        // Public split must detach the frames from the source array.
+        bytes[0] = 9;
+        assertThat(toBytes(parts[0]), is(new byte[] {1, 2, 3, 4}));
+    }
+
+    @Test
+    void cutForWriteSharesReadOnlyBacking() {
+        byte[] bytes = {1, 2, 3, 4, 5, 6, 7, 8};
+        Http2FrameData frame = frame(BufferData.createReadOnly(bytes, 0, bytes.length));
+
+        Http2FrameData[] parts = frame.cutForWrite(4);
+
+        assertThat(parts.length, is(2));
+        // Mutating the source proves the returned frames share its backing storage.
+        bytes[7] = 9;
+        assertThat(toBytes(parts[0]), is(new byte[] {1, 2, 3, 4}));
+        assertThat(toBytes(parts[1]), is(new byte[] {5, 6, 7, 9}));
+    }
+
+    private static Http2FrameData frame(BufferData data) {
+        return new Http2FrameData(Http2FrameHeader.create(data.available(),
+                                                          Http2FrameTypes.DATA,
+                                                          Http2Flag.DataFlags.create(Http2Flag.DataFlags.END_OF_STREAM),
+                                                          1),
+                                  data);
+    }
+
     private Http2FrameData createFrameData(byte[] data) {
         Http2FrameHeader http2FrameHeader = Http2FrameHeader.create(data.length,
                                                                     Http2FrameTypes.DATA,

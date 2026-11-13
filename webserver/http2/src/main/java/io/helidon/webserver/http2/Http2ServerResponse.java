@@ -476,7 +476,7 @@ class Http2ServerResponse extends ServerResponseBase<Http2ServerResponse> {
                 return;
             }
             try {
-                write(BufferData.create(b));
+                write(writeBuffer(b, 0, b.length));
             } catch (IOException e) {
                 failedWrite(e);
                 throw e;
@@ -492,7 +492,7 @@ class Http2ServerResponse extends ServerResponseBase<Http2ServerResponse> {
                 return;
             }
             try {
-                write(BufferData.create(b, off, len));
+                write(writeBuffer(b, off, len));
             } catch (IOException e) {
                 failedWrite(e);
                 throw e;
@@ -500,6 +500,12 @@ class Http2ServerResponse extends ServerResponseBase<Http2ServerResponse> {
                 failedWrite(e);
                 throw e;
             }
+        }
+
+        private static BufferData writeBuffer(byte[] bytes, int offset, int length) {
+            // The first buffered chunk is copied by write(BufferData) because it is retained. Later chunks
+            // are written synchronously before write returns, so the application array can be shared.
+            return BufferData.createReadOnly(bytes, offset, length);
         }
 
         @Override

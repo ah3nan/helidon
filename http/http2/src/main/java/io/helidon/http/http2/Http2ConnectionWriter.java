@@ -178,7 +178,8 @@ public class Http2ConnectionWriter implements Http2StreamWriter {
         Objects.requireNonNull(onEndStreamFrameWritten);
         throwIfTerminalFailure();
         int written = 0;
-        for (Http2FrameData f : frame.split(flowControl.maxFrameSize())) {
+        // writeNow consumes each frame before returning, so the writer can share read-only payload storage.
+        for (Http2FrameData f : frame.splitForWrite(flowControl.maxFrameSize())) {
             written += splitAndWrite(f, flowControl, onEndStreamFrameWritten);
         }
         return written;
@@ -386,7 +387,8 @@ public class Http2ConnectionWriter implements Http2StreamWriter {
                                       FlowControl.Outbound flowControl,
                                       Runnable onEndStreamFrameWritten) {
         int written = 0;
-        for (Http2FrameData f : frame.split(flowControl.maxFrameSize())) {
+        // This path also writes synchronously through writeNow.
+        for (Http2FrameData f : frame.splitForWrite(flowControl.maxFrameSize())) {
             written += splitAndWrite(f, flowControl, NO_OP, true);
         }
         runEndStreamCallback(frame, onEndStreamFrameWritten);

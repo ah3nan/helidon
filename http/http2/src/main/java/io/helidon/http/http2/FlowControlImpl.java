@@ -197,7 +197,9 @@ abstract class FlowControlImpl implements FlowControl {
 
         @Override
         public Http2FrameData[] cut(Http2FrameData frame) {
-            return frame.cut(getRemainingWindowSize());
+            // The writer may retain the remainder across blockTillUpdate(). cutForWrite shares only read-only
+            // backing and copies mutable sources, so the delayed write cannot observe caller mutation.
+            return frame.cutForWrite(getRemainingWindowSize());
         }
 
         @Override

@@ -90,6 +90,9 @@ public interface FlowControl {
 
         /**
          * Split frame into frames that can be sent.
+         * <p>
+         * The returned frames may share read-only source storage and must be written by the synchronous
+         * connection writer before the source buffer is reused.
          *
          * @param frame frame to split
          * @return result

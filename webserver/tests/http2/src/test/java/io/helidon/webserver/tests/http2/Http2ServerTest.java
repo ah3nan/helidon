@@ -17,6 +17,7 @@
 package io.helidon.webserver.tests.http2;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -48,6 +49,7 @@ import org.junit.jupiter.api.Test;
 import static io.helidon.http.Method.GET;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
 @ServerTest
 class Http2ServerTest {
@@ -55,6 +57,7 @@ class Http2ServerTest {
     private static final String TEST_HEADER_NAME = "custom_header";
     private static final String TEST_HEADER_VALUE = "as!fd";
     private static final Header TEST_HEADER = HeaderValues.create(HeaderNames.create(TEST_HEADER_NAME), TEST_HEADER_VALUE);
+    private static final byte[] LARGE_BODY = largeBody(256 * 1024);
     private final int plainPort;
     private final int tlsPort;
     private final Http1Client http1Client;
@@ -94,14 +97,18 @@ class Http2ServerTest {
     static void router(HttpRouting.Builder router) {
         // explicitly on HTTP/2 only, to make sure we do upgrade
         router.route(Http2Route.route(GET, "/", (req, res) -> res.header(TEST_HEADER).send(MESSAGE)))
-                .route(Http2Route.route(GET, "/query", Http2ServerTest::queryEndpoint));
+                .route(Http2Route.route(GET, "/query", Http2ServerTest::queryEndpoint))
+                .route(Http2Route.route(GET, "/large", (req, res) -> res.send(LARGE_BODY)))
+                .route(Http2Route.route(GET, "/large-stream", (req, res) -> streamLarge(res)));
     }
 
     @SetUpRoute("https")
     static void routerHttps(HttpRouting.Builder router) {
         // explicitly on HTTP/2 only, to make sure we do upgrade
         router.route(Http2Route.route(GET, "/", (req, res) -> res.header(TEST_HEADER).send(MESSAGE)))
-                .route(Http2Route.route(GET, "/query", Http2ServerTest::queryEndpoint));
+                .route(Http2Route.route(GET, "/query", Http2ServerTest::queryEndpoint))
+                .route(Http2Route.route(GET, "/large", (req, res) -> res.send(LARGE_BODY)))
+                .route(Http2Route.route(GET, "/large-stream", (req, res) -> streamLarge(res)));
     }
 
     @Test
@@ -130,6 +137,52 @@ class Http2ServerTest {
         assertThat(response.statusCode(), is(200));
         assertThat(response.body(), is(MESSAGE));
         assertThat(response.headers().firstValue(TEST_HEADER_NAME), is(Optional.of(TEST_HEADER_VALUE)));
+    }
+
+    @Test
+    void testLargeBodyIntegrity() throws IOException, InterruptedException {
+        assertLargeBody("/large");
+    }
+
+    @Test
+    void testLargeStreamingBodyIntegrity() throws IOException, InterruptedException {
+        assertLargeBody("/large-stream");
+    }
+
+    private void assertLargeBody(String path) throws IOException, InterruptedException {
+        HttpResponse<byte[]> response = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_2)
+                .connectTimeout(Duration.ofSeconds(5))
+                .build()
+                .send(HttpRequest.newBuilder()
+                              .timeout(Duration.ofSeconds(10))
+                              .uri(URI.create("http://localhost:" + plainPort + path))
+                              .GET()
+                              .build(),
+                      HttpResponse.BodyHandlers.ofByteArray());
+
+        assertThat(response.statusCode(), is(200));
+        assertArrayEquals(LARGE_BODY, response.body());
+    }
+
+    private static byte[] largeBody(int size) {
+        byte[] bytes = new byte[size];
+        for (int i = 0; i < size; i++) {
+            bytes[i] = (byte) (i * 31 + 7);
+        }
+        return bytes;
+    }
+
+    private static void streamLarge(ServerResponse res) {
+        try (OutputStream os = res.outputStream()) {
+            int chunk = 64 * 1024;
+            for (int off = 0; off < LARGE_BODY.length; off += chunk) {
+                int length = Math.min(chunk, LARGE_BODY.length - off);
+                os.write(LARGE_BODY, off, length);
+            }
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     @Test
