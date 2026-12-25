@@ -87,7 +87,11 @@ class MultiPartStreamTest {
 
     @Test
     void partReadFailureClosesItsInputAndPreservesTheFailure() throws IOException {
-        var stream = new TrackingInputStream(ENTITY);
+        String largeEntity = "--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=first\r\n\r\n"
+                + "A".repeat(16 * 1024)
+                + "\r\n--" + BOUNDARY + "--\r\n";
+        var stream = new TrackingInputStream(largeEntity);
         MultiPart parts = new MultiPartImpl(CONTEXT, BOUNDARY, stream);
         InputStream part = parts.next().inputStream();
         IOException failure = new IOException("read failed");
@@ -115,6 +119,70 @@ class MultiPartStreamTest {
         assertThat(thrown.getCause(), sameInstance(failure));
         assertThat(parts.hasNext(), is(false));
         assertThat(stream.closeCount, is(1));
+    }
+
+    @Test
+    void readsLargePartAcrossBufferBoundariesAndPreservesCrlfContent() throws IOException {
+        byte[] content = new byte[20_123];
+        for (int i = 0; i < content.length; i++) {
+            content[i] = (byte) ('a' + (i % 26));
+        }
+        // Include CRLF sequences and boundary-like text that is not a complete delimiter line.
+        byte[] middle = "\r\n--stream-boundary-not-a-delimiter\r\n\r\n".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(middle, 0, content, 4_000, middle.length);
+        byte[] payload = new byte[("--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=large\r\n\r\n").length()
+                + content.length
+                + ("\r\n--" + BOUNDARY + "--\r\n").length()];
+        var prefix = ("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=large\r\n\r\n")
+                .getBytes(StandardCharsets.US_ASCII);
+        var suffix = ("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(prefix, 0, payload, 0, prefix.length);
+        System.arraycopy(content, 0, payload, prefix.length, content.length);
+        System.arraycopy(suffix, 0, payload, prefix.length + content.length, suffix.length);
+        var throttled = new ByteArrayInputStream(payload) {
+            @Override
+            public int read(byte[] bytes, int offset, int length) {
+                return super.read(bytes, offset, Math.min(length, 37));
+            }
+        };
+        MultiPart parts = new MultiPartImpl(CONTEXT, BOUNDARY, throttled);
+        assertThat(parts.hasNext(), is(true));
+        try (InputStream part = parts.next().inputStream()) {
+            assertThat(part.readAllBytes(), is(content));
+        }
+        assertThat(parts.hasNext(), is(false));
+    }
+
+    @Test
+    void partStreamCloseDrainsOnlyCurrentPartAcrossBuffers() throws IOException {
+        byte[] content = new byte[12_000];
+        for (int i = 0; i < content.length; i++) {
+            content[i] = (byte) ('A' + (i % 26));
+        }
+        byte[] payload = new byte[("--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=first\r\n\r\n").length()
+                + content.length
+                + ("\r\n--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=second\r\n\r\n"
+                + "second\r\n--" + BOUNDARY + "--\r\n").length()];
+        var prefix = ("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=first\r\n\r\n")
+                .getBytes(StandardCharsets.US_ASCII);
+        var suffix = ("\r\n--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=second\r\n\r\n"
+                + "second\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(prefix, 0, payload, 0, prefix.length);
+        System.arraycopy(content, 0, payload, prefix.length, content.length);
+        System.arraycopy(suffix, 0, payload, prefix.length + content.length, suffix.length);
+        MultiPart parts = new MultiPartImpl(CONTEXT, BOUNDARY, new ByteArrayInputStream(payload));
+        try (InputStream first = parts.next().inputStream()) {
+            assertThat(first.read(), is((int) content[0]));
+        }
+        assertThat(parts.hasNext(), is(true));
+        try (InputStream second = parts.next().inputStream()) {
+            assertThat(new String(second.readAllBytes(), StandardCharsets.US_ASCII), is("second"));
+        }
+        assertThat(parts.hasNext(), is(false));
     }
 
     private static void assertParts(MultiPart parts) throws IOException {
