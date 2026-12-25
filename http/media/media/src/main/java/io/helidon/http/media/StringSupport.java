@@ -16,13 +16,13 @@
 
 package io.helidon.http.media;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -257,10 +257,25 @@ public class StringSupport implements MediaSupport {
                     return new String(bytes, 0, length, charset);
                 }
 
-                var output = new ByteArrayOutputStream(INITIAL_BUFFER_SIZE * 2);
-                output.writeBytes(bytes);
-                stream.transferTo(output);
-                return output.toString(charset);
+                while (true) {
+                    if (length == bytes.length) {
+                        int next = stream.read();
+                        if (next < 0) {
+                            break;
+                        }
+                        int newLength = bytes.length <= (Integer.MAX_VALUE - 8) / 2
+                                ? bytes.length * 2
+                                : Integer.MAX_VALUE - 8;
+                        bytes = Arrays.copyOf(bytes, newLength);
+                        bytes[length++] = (byte) next;
+                    }
+                    int read = stream.read(bytes, length, bytes.length - length);
+                    if (read < 0) {
+                        break;
+                    }
+                    length += read;
+                }
+                return new String(bytes, 0, length, charset);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }

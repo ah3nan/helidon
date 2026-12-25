@@ -16,17 +16,22 @@
 
 package io.helidon.http.media.multipart;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.Objects;
 
 import io.helidon.common.GenericType;
 import io.helidon.common.buffers.Bytes;
+import io.helidon.http.Headers;
 import io.helidon.http.WritableHeaders;
 import io.helidon.http.media.EntityReader;
 import io.helidon.http.media.EntityReaderContext;
 import io.helidon.http.media.MediaContext;
 
 class ReadablePartNoLength extends ReadablePartAbstract {
+    private static final EntityReader<byte[]> BYTE_ARRAY_READER = new ByteArrayReader();
+
     private final MediaContext context;
     private final EntityReaderContext readerContext;
     private final MultiPartImpl owner;
@@ -63,12 +68,28 @@ class ReadablePartNoLength extends ReadablePartAbstract {
     }
 
     @Override
+    public <T> T as(Class<T> type) {
+        if (byte[].class.equals(type)) {
+            return (T) asBytes();
+        }
+        return as(GenericType.create(type));
+    }
+
+    @Override
     public <T> T as(GenericType<T> type) {
         EntityReader<T> reader = context.reader(type, partHeaders());
         if (readerContext == null) {
             return reader.read(type, inputStream(), partHeaders());
         }
         return readerContext.read(reader, type, inputStream(), partHeaders());
+    }
+
+    private byte[] asBytes() {
+        GenericType<byte[]> type = GenericType.create(byte[].class);
+        if (readerContext == null) {
+            return BYTE_ARRAY_READER.read(type, inputStream(), partHeaders());
+        }
+        return readerContext.read(BYTE_ARRAY_READER, type, inputStream(), partHeaders());
     }
 
     @Override
@@ -329,6 +350,25 @@ class ReadablePartNoLength extends ReadablePartAbstract {
                 }
                 input.position(searchEnd);
             }
+        }
+    }
+
+    private static final class ByteArrayReader implements EntityReader<byte[]> {
+        @Override
+        public byte[] read(GenericType<byte[]> type, InputStream stream, Headers headers) {
+            try (stream) {
+                return stream.readAllBytes();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+
+        @Override
+        public byte[] read(GenericType<byte[]> type,
+                           InputStream stream,
+                           Headers requestHeaders,
+                           Headers responseHeaders) {
+            return read(type, stream, requestHeaders);
         }
     }
 }

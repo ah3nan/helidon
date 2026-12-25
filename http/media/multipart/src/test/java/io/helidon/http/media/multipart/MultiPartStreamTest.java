@@ -185,6 +185,14 @@ class MultiPartStreamTest {
         assertThat(parts.hasNext(), is(false));
     }
 
+    @Test
+    void materializesPartsAsStringAndBytes() {
+        MultiPart parts = new MultiPartImpl(CONTEXT, BOUNDARY, new ByteArrayInputStream(ENTITY.getBytes(StandardCharsets.US_ASCII)));
+        assertThat(parts.next().as(String.class), is(FIRST_PART));
+        assertThat(parts.next().as(byte[].class), is(SECOND_PART.getBytes(StandardCharsets.US_ASCII)));
+        assertThat(parts.hasNext(), is(false));
+    }
+
     private static void assertParts(MultiPart parts) throws IOException {
         assertThat(parts.hasNext(), is(true));
         try (InputStream part = parts.next().inputStream()) {
